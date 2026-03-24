@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.5, user-scalable=yes">
     <title>家校沟通 · 教师后台（记录导出/打印）</title>
+    <script src="https://imgcache.qq.com/qcloud/cloudbase-js-sdk/1.16.1/cloudbase.js"></script>
     <style>
         * {
             box-sizing: border-box;
@@ -692,6 +693,13 @@
 
 <script>
     (function() {
+        // ========== 腾讯云数据库初始化 ==========
+        const app = cloudbase.init({
+            env: "my-web-db-0gr2073d0c9f26fe"
+        });
+        const db = app.database();
+        const coll = db.collection("pageDate");
+
         // ---------- 固定时段 ----------
         const FIXED_SLOTS = [
             '周二 下午 2:30-3:20',
@@ -742,40 +750,66 @@
             select.innerHTML = options;
         }
 
-        // 存储
-        function saveAll() {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify({ students, records }));
+        // ========== 云端存储（替换原有本地存储）==========
+        async function saveAll() {
+            try {
+                const res = await coll.get();
+                for (let item of res.data) {
+                    await coll.doc(item._id).remove();
+                }
+                await coll.add({
+                    allData: { students, records },
+                    updateTime: new Date().toLocaleString()
+                });
+                console.log("✅ 数据已保存到云端");
+            } catch (err) {
+                console.error("云端保存失败，降级到本地");
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ students, records }));
+            }
         }
 
-        function loadFromStorage() {
-            const stored = localStorage.getItem(STORAGE_KEY);
-            if (stored) {
-                try {
-                    const data = JSON.parse(stored);
+        async function loadFromStorage() {
+            try {
+                const res = await coll.get();
+                if (res.data.length > 0) {
+                    const data = res.data[0].allData;
                     students = data.students || [];
                     records = data.records || [];
-                    records = records.map(r => ({
-                        ...r,
-                        followUp: r.followUp !== undefined ? r.followUp : false,
-                        nextRemind: r.nextRemind || '',
-                        relation: r.relation || ''
-                    }));
-                } catch (e) {
-                    students = [];
-                    records = [];
+                } else {
+                    throw new Error("无云端数据");
                 }
-            } else {
-                students = [
-                    { id: generateId(), childName: '张子轩' },
-                    { id: generateId(), childName: '刘雨桐' },
-                    { id: generateId(), childName: '王梓' }
-                ];
-                records = [
-                    { id: generateId(), studentId: students[0].id, childName: '张子轩', relation: '母亲', contact: '15211112222', signupTime: '2025-03-15 09:20', intentTime: '周三 下午 2:30-3:20', confirmedTime: '2025-03-19 09:00', confirmedPlace: '办公室101', content: '讨论作业拖拉问题', completed: true, completeTime: '2025-03-19 10:30', followUp: true, nextRemind: '2025-04-01' },
-                    { id: generateId(), studentId: students[1].id, childName: '刘雨桐', relation: '父亲', contact: '13987654321', signupTime: '2025-03-16 14:15', intentTime: '周五 上午 10:10-11:00', confirmedTime: '', confirmedPlace: '', content: '', completed: false, completeTime: '', followUp: false, nextRemind: '' },
-                    { id: generateId(), studentId: students[2].id, childName: '王梓', relation: '父亲', contact: '13612341234', signupTime: '2025-03-14 11:00', intentTime: '周二 下午 3:30-4:20', confirmedTime: '', confirmedPlace: '', content: '', completed: false, completeTime: '', followUp: false, nextRemind: '' }
-                ];
+            } catch (err) {
+                console.log("使用本地数据");
+                const stored = localStorage.getItem(STORAGE_KEY);
+                if (stored) {
+                    try {
+                        const data = JSON.parse(stored);
+                        students = data.students || [];
+                        records = data.records || [];
+                    } catch (e) {
+                        students = [];
+                        records = [];
+                    }
+                } else {
+                    students = [
+                        { id: generateId(), childName: '张子轩' },
+                        { id: generateId(), childName: '刘雨桐' },
+                        { id: generateId(), childName: '王梓' }
+                    ];
+                    records = [
+                        { id: generateId(), studentId: students[0].id, childName: '张子轩', relation: '母亲', contact: '15211112222', signupTime: '2025-03-15 09:20', intentTime: '周三 下午 2:30-3:20', confirmedTime: '2025-03-19 09:00', confirmedPlace: '办公室101', content: '讨论作业拖拉问题', completed: true, completeTime: '2025-03-19 10:30', followUp: true, nextRemind: '2025-04-01' },
+                        { id: generateId(), studentId: students[1].id, childName: '刘雨桐', relation: '父亲', contact: '13987654321', signupTime: '2025-03-16 14:15', intentTime: '周五 上午 10:10-11:00', confirmedTime: '', confirmedPlace: '', content: '', completed: false, completeTime: '', followUp: false, nextRemind: '' },
+                        { id: generateId(), studentId: students[2].id, childName: '王梓', relation: '父亲', contact: '13612341234', signupTime: '2025-03-14 11:00', intentTime: '周二 下午 3:30-4:20', confirmedTime: '', confirmedPlace: '', content: '', completed: false, completeTime: '', followUp: false, nextRemind: '' }
+                    ];
+                }
             }
+
+            records = records.map(r => ({
+                ...r,
+                followUp: r.followUp !== undefined ? r.followUp : false,
+                nextRemind: r.nextRemind || '',
+                relation: r.relation || ''
+            }));
         }
 
         function countCommunications(studentId) {
@@ -1203,8 +1237,8 @@
             });
         }
 
-        function init() {
-            loadFromStorage();
+        async function init() {
+            await loadFromStorage();
             buildParentSelect();
             renderStudentSidebar();
             renderTeacher();
